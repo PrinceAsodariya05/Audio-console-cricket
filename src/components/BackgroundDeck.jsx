@@ -50,6 +50,7 @@ export default function BackgroundDeck({ name, title, subtitle, primary = false 
     setDeckLoop,
     seekDeck,
     loadYoutube,
+    remoteRole,
   } = useAudioConsole();
   const deck = decks[name];
   const [youtubeInput, setYoutubeInput] = useState(deck.youtubeUrl);
@@ -61,7 +62,7 @@ export default function BackgroundDeck({ name, title, subtitle, primary = false 
     : deck.fileName || 'No track loaded';
   const youtubeWatchUrl = deck.source === 'youtube'
     && !deck.loaded
-    && /does not allow playback in an embedded player/i.test(deck.videoTitle)
+    && /(?:does not allow playback|could not play this video) in the embedded player/i.test(deck.videoTitle)
     ? getYoutubeWatchUrl(deck.youtubeUrl)
     : '';
 
@@ -138,13 +139,19 @@ export default function BackgroundDeck({ name, title, subtitle, primary = false 
                 rel="noopener noreferrer"
                 className="mt-1 inline-flex items-center gap-1 text-[9px] font-bold text-red-200 hover:text-red-100"
               >
-                Video blocks embedded playback · Open on YouTube <ExternalLink size={10} />
+                Embedded playback unavailable · Open on YouTube <ExternalLink size={10} />
               </a>
             )}
           </div>
         </div>
 
-        <div className="mt-2 grid grid-cols-[minmax(96px,0.65fr)_minmax(0,1.35fr)] gap-1.5">
+        <div className={`mt-2 ${remoteRole === 'host' && deck.source === 'youtube' ? 'block' : 'hidden'}`}>
+          <div className="relative mx-auto aspect-video min-h-[200px] w-full max-w-[356px] overflow-hidden rounded-xl bg-black">
+            <div id={`youtube-player-${name}`} className="absolute inset-0" />
+          </div>
+        </div>
+
+        {remoteRole !== 'controller' && <div className="mt-2 grid grid-cols-[minmax(96px,0.65fr)_minmax(0,1.35fr)] gap-1.5">
           <label className="flex min-h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-1.5 text-[9px] font-bold text-white/75 transition hover:border-lime-300/30 hover:bg-white/[0.07]">
             <FileAudio2 size={12} className="text-lime-300" />
             Load local audio
@@ -169,7 +176,7 @@ export default function BackgroundDeck({ name, title, subtitle, primary = false 
               </button>
             </div>
           </form>
-        </div>
+        </div>}
 
         {localError && <p role="alert" className="mt-2 text-[10px] font-medium text-red-300">{localError}</p>}
 

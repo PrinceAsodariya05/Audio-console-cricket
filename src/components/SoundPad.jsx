@@ -8,7 +8,7 @@ function formatTime(seconds) {
 }
 
 export default function SoundPad({ pad, index, padCount, onDragStart, onDragEnd, onDrop, isDragging, onMove }) {
-  const { padPlayback, triggerPad, loadPadFile, updatePad, setPadPaused } = useAudioConsole();
+  const { padPlayback, triggerPad, loadPadFile, updatePad, setPadPaused, remoteRole } = useAudioConsole();
   const playback = padPlayback[pad.id] || {};
   const [fileError, setFileError] = useState('');
   const progress = playback.duration > 0 ? (playback.currentTime / playback.duration) * 100 : 0;
@@ -110,10 +110,10 @@ export default function SoundPad({ pad, index, padCount, onDragStart, onDragEnd,
         <div className="h-full rounded-full bg-lime-300 transition-[width] duration-100" style={{ width: `${Math.min(100, progress)}%` }} />
       </div>
 
-      <label className="mt-1.5 flex min-h-6 cursor-pointer items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 text-[8px] font-bold uppercase tracking-[0.11em] text-white/60 transition hover:border-lime-300/25 hover:text-lime-200">
+      {remoteRole !== 'controller' && <label className="mt-1.5 flex min-h-6 cursor-pointer items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 text-[8px] font-bold uppercase tracking-[0.11em] text-white/60 transition hover:border-lime-300/25 hover:text-lime-200">
         <Upload size={10} /> Load clip
         <input className="sr-only" type="file" accept=".mp3,.wav,.ogg,.m4a,audio/*" onChange={onFileChange} />
-      </label>
+      </label>}
       {fileError && <p role="alert" className="mt-2 text-[10px] text-red-300">{fileError}</p>}
 
       <div className="mt-1.5 flex items-center gap-1.5">

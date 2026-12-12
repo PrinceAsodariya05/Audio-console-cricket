@@ -11,6 +11,11 @@ import AudioMixerEngine from '../audio/AudioMixerEngine.js';
 
 const AudioConsoleContext = createContext(null);
 const STORAGE_KEY = 'cricket-audio-console';
+const REMOTE_ACTIONS = new Set([
+  'playDeck', 'pauseDeck', 'stopDeck', 'setDeckVolume', 'setDeckLoop', 'seekDeck',
+  'pauseAll', 'setMicActive', 'setDuckReductionPercent', 'setPadVolume', 'updatePad',
+  'addCustomPad', 'triggerPad', 'setPadPaused', 'reorderPads', 'movePad',
+]);
 const DEFAULT_PADS = [
   { id: 'six', label: 'SIX', hotkey: '1', mode: 'restart', loop: false },
   { id: 'four', label: 'FOUR', hotkey: '2', mode: 'restart', loop: false },
@@ -131,6 +136,13 @@ function createDeckState() {
   };
 }
 
+function createSessionCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const values = new Uint8Array(8);
+  window.crypto.getRandomValues(values);
+  return Array.from(values, (value) => alphabet[value % alphabet.length]).join('');
+}
+
 export function AudioConsoleProvider({ children }) {
   const engineRef = useRef(null);
   if (!engineRef.current) engineRef.current = new AudioMixerEngine();
@@ -152,6 +164,24 @@ export function AudioConsoleProvider({ children }) {
   const duckFactorRef = useRef(1);
   const youtubeLoopRefs = useRef({ deckA: false, deckB: false });
   const requestedYoutubeIdsRef = useRef({ deckA: '', deckB: '' });
+  const remoteSocketRef = useRef(null);
+  const remoteRoleRef = useRef('');
+  const remoteActionsRef = useRef({});
+  const remoteSnapshotRef = useRef(null);
+  const [remoteRole, setRemoteRole] = useState('');
+  const [remoteStatus, setRemoteStatus] = useState('disconnected');
+  const [remoteCode, setRemoteCode] = useState('');
+
+  const sendRemoteCommand = useCallback((action, args) => {
+    if (remoteRoleRef.current !== 'controller') return false;
+    const socket = remoteSocketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'command', action, args }));
+    } else {
+      setError('The host connection is unavailable. Reconnect before controlling audio.');
+    }
+    return true;
+  }, []);
 
   useEffect(() => {
     engine.setPadVolume(saved.padVolume, 0);
@@ -166,7 +196,118 @@ export function AudioConsoleProvider({ children }) {
     setDecks((current) => ({ ...current, [deckName]: { ...current[deckName], ...changes } }));
   }, []);
 
+  const joinRemote = useCallback((role, requestedCode = '') => {
+    const code = role === 'host' ? createSessionCode() : requestedCode.trim().toUpperCase();
+    if (!['host', 'controller'].includes(role) || !/^[A-Z0-9]{6,12}$/.test(code)) {
+      setError('Enter a valid host session code.');
+      return;
+    }
+
+    remoteSocketRef.current?.close();
+    remoteRoleRef.current = role;
+    setRemoteRole(role);
+    setRemoteStatus('connecting');
+    setRemoteCode(code);
+    setError('');
+
+    let socket;
+    try {
+      socket = new WebSocket(import.meta.env.VITE_REMOTE_WS_URL || 'ws://localhost:8787');
+    } catch (connectionError) {
+      setRemoteStatus('error');
+      setError(`Could not connect to the remote relay: ${connectionError.message}`);
+      return;
+    }
+    remoteSocketRef.current = socket;
+
+    socket.addEventListener('open', () => {
+      socket.send(JSON.stringify({ type: 'join', role, code }));
+    });
+    socket.addEventListener('message', (event) => {
+      let message;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        setError('The remote relay sent an invalid message.');
+        return;
+      }
+
+      if (message.type === 'joined') {
+        setRemoteStatus(role === 'host' ? 'waiting' : 'connected');
+      } else if (message.type === 'error') {
+        setRemoteStatus('error');
+        setError(message.message || 'The remote session could not be joined.');
+      } else if (message.type === 'controller-connected' && role === 'host') {
+        setRemoteStatus('connected');
+      } else if (message.type === 'controller-disconnected' && role === 'host') {
+        setRemoteStatus('waiting');
+      } else if (message.type === 'host-disconnected' && role === 'controller') {
+        setRemoteStatus('disconnected');
+        setError('The host disconnected from this session.');
+      } else if (message.type === 'command' && role === 'host') {
+        if (REMOTE_ACTIONS.has(message.action)) {
+          remoteActionsRef.current[message.action]?.(...message.args);
+        }
+      } else if (message.type === 'snapshot' && role === 'controller') {
+        const state = message.state;
+        if (!state || !Array.isArray(state.pads) || !state.decks) return;
+        setDecks(state.decks);
+        setPads(state.pads);
+        setPadPlayback(state.padPlayback || {});
+        setMicActive(Boolean(state.micActive));
+        setDuckReductionPercentState(state.duckReductionPercent ?? 60);
+        setPadVolumeState(state.padVolume ?? 100);
+        setError(state.error || '');
+      }
+    });
+    socket.addEventListener('error', () => {
+      setRemoteStatus('error');
+      setError('Remote relay connection failed. Check the relay URL and that its server is running.');
+    });
+    socket.addEventListener('close', () => {
+      if (remoteSocketRef.current !== socket) return;
+      setRemoteStatus((current) => current === 'error' ? current : 'disconnected');
+    });
+  }, []);
+
+  const disconnectRemote = useCallback(() => {
+    remoteRoleRef.current = '';
+    remoteSocketRef.current?.close();
+    remoteSocketRef.current = null;
+    setRemoteRole('');
+    setRemoteStatus('disconnected');
+    setRemoteCode('');
+    setError('');
+  }, []);
+
+  useEffect(() => () => remoteSocketRef.current?.close(), []);
+
+  useEffect(() => {
+    remoteSnapshotRef.current = {
+      decks,
+      pads,
+      padPlayback,
+      micActive,
+      duckReductionPercent,
+      padVolume,
+      error,
+    };
+  }, [decks, pads, padPlayback, micActive, duckReductionPercent, padVolume, error]);
+
+  useEffect(() => {
+    if (remoteRole !== 'host' || !['waiting', 'connected'].includes(remoteStatus)) return undefined;
+    const intervalId = window.setInterval(() => {
+      const socket = remoteSocketRef.current;
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'snapshot', state: remoteSnapshotRef.current }));
+      }
+    }, 350);
+    return () => window.clearInterval(intervalId);
+  }, [remoteRole, remoteStatus]);
+
   const refreshPlaybackState = useCallback(() => {
+    if (remoteRole === 'controller') return;
+
     const nextPadPlayback = {};
     for (const pad of pads) nextPadPlayback[pad.id] = engine.getPadState(pad.id);
     setPadPlayback(nextPadPlayback);
@@ -184,7 +325,7 @@ export function AudioConsoleProvider({ children }) {
             currentTime = player.getCurrentTime() || 0;
             duration = player.getDuration() || 0;
             paused = player.getPlayerState() !== window.YT.PlayerState.PLAYING;
-            videoTitle = player.getVideoData()?.title || videoTitle;
+            if (current[deckName].loaded) videoTitle = player.getVideoData()?.title || videoTitle;
           } catch {
             // The player can briefly be between initialization states.
           }
@@ -196,7 +337,7 @@ export function AudioConsoleProvider({ children }) {
 
       return updated;
     });
-  }, [engine, pads]);
+  }, [engine, pads, remoteRole]);
 
   useEffect(() => {
     let active = true;
@@ -206,11 +347,23 @@ export function AudioConsoleProvider({ children }) {
       for (const deckName of ['deckA', 'deckB']) {
         readiness[deckName] = new Promise((resolve) => {
           youtubePlayersRef.current[deckName] = new YT.Player(`youtube-player-${deckName}`, {
-            width: 1,
-            height: 1,
-            playerVars: { autoplay: 0, controls: 0, disablekb: 1, playsinline: 1 },
+            width: 640,
+            height: 360,
+            playerVars: {
+              autoplay: 0,
+              controls: 1,
+              disablekb: 0,
+              playsinline: 1,
+              origin: window.location.origin,
+            },
             events: {
               onReady: (event) => {
+                Object.assign(event.target.getIframe().style, {
+                  width: '100%',
+                  height: '100%',
+                  position: 'absolute',
+                  inset: '0',
+                });
                 event.target.setVolume(Math.round(youtubeVolumeRefs.current[deckName] * duckFactorRef.current));
                 resolve(event.target);
               },
@@ -280,6 +433,7 @@ export function AudioConsoleProvider({ children }) {
   }, [decks.deckA.youtubeUrl, decks.deckB.youtubeUrl, duckReductionPercent, padVolume, pads, persist]);
 
   const chooseLocalFile = useCallback(async (deckName, file) => {
+    if (remoteRoleRef.current === 'controller') return;
     engine.validateFile(file);
     setError('');
     requestedYoutubeIdsRef.current[deckName] = '';
@@ -292,6 +446,7 @@ export function AudioConsoleProvider({ children }) {
   }, [decks.deckA.volume, decks.deckB.volume, engine, updateDeck]);
 
   const playDeck = useCallback(async (deckName) => {
+    if (sendRemoteCommand('playDeck', [deckName])) return;
     setError('');
     if (decks[deckName].source === 'youtube') {
       const player = await youtubeReadyRefs.current[deckName];
@@ -306,27 +461,30 @@ export function AudioConsoleProvider({ children }) {
     } catch (playbackError) {
       throw new Error(getPlaybackError(playbackError, decks[deckName].fileName || 'the selected audio file'));
     }
-  }, [decks, engine, updateDeck]);
+  }, [decks, engine, sendRemoteCommand, updateDeck]);
 
   const pauseDeck = useCallback((deckName) => {
+    if (sendRemoteCommand('pauseDeck', [deckName])) return;
     if (decks[deckName].source === 'youtube') {
       youtubePlayersRef.current[deckName]?.pauseVideo();
     } else {
       engine.pause(deckName);
     }
     updateDeck(deckName, { paused: true });
-  }, [decks, engine, updateDeck]);
+  }, [decks, engine, sendRemoteCommand, updateDeck]);
 
   const stopDeck = useCallback((deckName) => {
+    if (sendRemoteCommand('stopDeck', [deckName])) return;
     if (decks[deckName].source === 'youtube') {
       youtubePlayersRef.current[deckName]?.stopVideo();
     } else {
       engine.stop(deckName);
     }
     updateDeck(deckName, { paused: true, currentTime: 0 });
-  }, [decks, engine, updateDeck]);
+  }, [decks, engine, sendRemoteCommand, updateDeck]);
 
   const setDeckVolume = useCallback((deckName, volume) => {
+    if (sendRemoteCommand('setDeckVolume', [deckName, volume])) return;
     const normalized = Math.min(100, Math.max(0, Number(volume) || 0));
     if (decks[deckName].source === 'youtube') {
       youtubeVolumeRefs.current[deckName] = normalized;
@@ -335,24 +493,27 @@ export function AudioConsoleProvider({ children }) {
       engine.setVolume(deckName, normalized);
     }
     updateDeck(deckName, { volume: normalized });
-  }, [decks, engine, updateDeck]);
+  }, [decks, engine, sendRemoteCommand, updateDeck]);
 
   const setDeckLoop = useCallback((deckName, loop) => {
+    if (sendRemoteCommand('setDeckLoop', [deckName, loop])) return;
     engine.setLoop(deckName, loop);
     youtubeLoopRefs.current[deckName] = Boolean(loop);
     updateDeck(deckName, { loop: Boolean(loop) });
-  }, [engine, updateDeck]);
+  }, [engine, sendRemoteCommand, updateDeck]);
 
   const seekDeck = useCallback(async (deckName, time) => {
+    if (sendRemoteCommand('seekDeck', [deckName, time])) return;
     if (decks[deckName].source === 'youtube') {
       youtubePlayersRef.current[deckName]?.seekTo(time, true);
     } else {
       await engine.seek(deckName, time);
     }
     updateDeck(deckName, { currentTime: time });
-  }, [decks, engine, updateDeck]);
+  }, [decks, engine, sendRemoteCommand, updateDeck]);
 
   const loadYoutube = useCallback(async (deckName, url) => {
+    if (remoteRoleRef.current === 'controller') return;
     setError('');
     const videoId = extractYoutubeId(url);
     const player = await youtubeReadyRefs.current[deckName];
@@ -382,6 +543,7 @@ export function AudioConsoleProvider({ children }) {
   }, [decks, engine, persist, updateDeck]);
 
   const setMicActiveState = useCallback((active) => {
+    if (sendRemoteCommand('setMicActive', [active])) return;
     const factor = active ? (100 - duckReductionPercent) / 100 : 1;
     duckFactorRef.current = factor;
     engine.setDuckFactor(factor, 0.15);
@@ -389,9 +551,10 @@ export function AudioConsoleProvider({ children }) {
       youtubePlayersRef.current[deckName]?.setVolume(Math.round(youtubeVolumeRefs.current[deckName] * factor));
     }
     setMicActive(Boolean(active));
-  }, [duckReductionPercent, engine]);
+  }, [duckReductionPercent, engine, sendRemoteCommand]);
 
   const setDuckReductionPercent = useCallback((value) => {
+    if (sendRemoteCommand('setDuckReductionPercent', [value])) return;
     const normalized = Math.min(100, Math.max(0, Number(value) || 0));
     setDuckReductionPercentState(normalized);
     if (micActive) {
@@ -402,15 +565,17 @@ export function AudioConsoleProvider({ children }) {
         youtubePlayersRef.current[deckName]?.setVolume(Math.round(youtubeVolumeRefs.current[deckName] * factor));
       }
     }
-  }, [engine, micActive]);
+  }, [engine, micActive, sendRemoteCommand]);
 
   const setPadVolume = useCallback((value) => {
+    if (sendRemoteCommand('setPadVolume', [value])) return;
     const normalized = Math.min(100, Math.max(0, Number(value) || 0));
     setPadVolumeState(normalized);
     engine.setPadVolume(normalized);
-  }, [engine]);
+  }, [engine, sendRemoteCommand]);
 
   const pauseAll = useCallback(() => {
+    if (sendRemoteCommand('pauseAll', [])) return;
     engine.pauseAll();
     for (const player of Object.values(youtubePlayersRef.current)) player?.pauseVideo();
     setDecks((current) => ({
@@ -418,14 +583,16 @@ export function AudioConsoleProvider({ children }) {
       deckA: { ...current.deckA, paused: true },
       deckB: { ...current.deckB, paused: true },
     }));
-  }, [engine]);
+  }, [engine, sendRemoteCommand]);
 
   const updatePad = useCallback((padId, changes) => {
+    if (sendRemoteCommand('updatePad', [padId, changes])) return;
     if (Object.hasOwn(changes, 'loop')) engine.setPadLoop(padId, changes.loop);
     setPads((current) => current.map((pad) => pad.id === padId ? { ...pad, ...changes } : pad));
-  }, [engine]);
+  }, [engine, sendRemoteCommand]);
 
   const addCustomPad = useCallback(() => {
+    if (sendRemoteCommand('addCustomPad', [])) return;
     const id = `custom-${Date.now()}`;
     setPads((current) => [...current, {
       id,
@@ -435,9 +602,10 @@ export function AudioConsoleProvider({ children }) {
       loop: false,
     }]);
     return id;
-  }, []);
+  }, [sendRemoteCommand]);
 
   const loadPadFile = useCallback((padId, file) => {
+    if (remoteRoleRef.current === 'controller') return;
     setError('');
     const fileName = engine.loadPad(padId, file);
     setPadPlayback((current) => ({
@@ -447,6 +615,7 @@ export function AudioConsoleProvider({ children }) {
   }, [engine]);
 
   const triggerPad = useCallback(async (padId) => {
+    if (sendRemoteCommand('triggerPad', [padId])) return;
     const pad = pads.find((item) => item.id === padId);
     if (!pad) return;
     setError('');
@@ -459,9 +628,10 @@ export function AudioConsoleProvider({ children }) {
         : getPlaybackError(playbackError, pad.label);
       setError(message);
     }
-  }, [engine, pads, refreshPlaybackState]);
+  }, [engine, pads, refreshPlaybackState, sendRemoteCommand]);
 
   const setPadPaused = useCallback(async (padId, paused) => {
+    if (sendRemoteCommand('setPadPaused', [padId, paused])) return;
     const pad = pads.find((item) => item.id === padId);
     if (!pad) return;
     try {
@@ -471,9 +641,10 @@ export function AudioConsoleProvider({ children }) {
     } catch (playbackError) {
       setError(getPlaybackError(playbackError, pad.label));
     }
-  }, [engine, pads, refreshPlaybackState]);
+  }, [engine, pads, refreshPlaybackState, sendRemoteCommand]);
 
   const reorderPads = useCallback((sourceId, targetId) => {
+    if (sendRemoteCommand('reorderPads', [sourceId, targetId])) return;
     if (!sourceId || !targetId || sourceId === targetId) return;
     setPads((current) => {
       const sourceIndex = current.findIndex((pad) => pad.id === sourceId);
@@ -484,9 +655,10 @@ export function AudioConsoleProvider({ children }) {
       reordered.splice(targetIndex, 0, movedPad);
       return reordered;
     });
-  }, []);
+  }, [sendRemoteCommand]);
 
   const movePad = useCallback((padId, offset) => {
+    if (sendRemoteCommand('movePad', [padId, offset])) return;
     setPads((current) => {
       const sourceIndex = current.findIndex((pad) => pad.id === padId);
       const targetIndex = sourceIndex + offset;
@@ -495,7 +667,7 @@ export function AudioConsoleProvider({ children }) {
       [reordered[sourceIndex], reordered[targetIndex]] = [reordered[targetIndex], reordered[sourceIndex]];
       return reordered;
     });
-  }, []);
+  }, [sendRemoteCommand]);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -529,6 +701,11 @@ export function AudioConsoleProvider({ children }) {
     duckReductionPercent,
     padVolume,
     error,
+    remoteRole,
+    remoteStatus,
+    remoteCode,
+    joinRemote,
+    disconnectRemote,
     chooseLocalFile,
     playDeck,
     pauseDeck,
@@ -550,17 +727,17 @@ export function AudioConsoleProvider({ children }) {
     movePad,
     clearError: () => setError(''),
   }), [
-    decks, pads, padPlayback, micActive, duckReductionPercent, padVolume, error, chooseLocalFile,
+    decks, pads, padPlayback, micActive, duckReductionPercent, padVolume, error,
+    remoteRole, remoteStatus, remoteCode, joinRemote, disconnectRemote, chooseLocalFile,
     playDeck, pauseDeck, stopDeck, setDeckVolume, setDeckLoop, seekDeck, loadYoutube,
     pauseAll, setMicActiveState, setDuckReductionPercent, setPadVolume, updatePad, addCustomPad,
     loadPadFile, triggerPad, setPadPaused, reorderPads, movePad,
   ]);
+  remoteActionsRef.current = value;
 
   return (
     <AudioConsoleContext.Provider value={value}>
       {children}
-      <div id="youtube-player-deckA" aria-hidden="true" className="pointer-events-none fixed -left-[2px] -top-[2px] h-px w-px opacity-0" />
-      <div id="youtube-player-deckB" aria-hidden="true" className="pointer-events-none fixed -left-[2px] -top-[2px] h-px w-px opacity-0" />
     </AudioConsoleContext.Provider>
   );
 }

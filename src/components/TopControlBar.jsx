@@ -14,6 +14,10 @@ export default function TopControlBar() {
     setMicActive,
     duckReductionPercent,
     setDuckReductionPercent,
+    remoteRole,
+    remoteStatus,
+    remoteCode,
+    disconnectRemote,
   } = useAudioConsole();
 
   useEffect(() => {
@@ -49,6 +53,16 @@ export default function TopControlBar() {
         </div>
 
         <div className="flex flex-1 flex-wrap items-center justify-end gap-2 lg:flex-nowrap">
+          <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5">
+            <span className={`h-2 w-2 rounded-full ${remoteStatus === 'connected' ? 'bg-lime-300' : remoteStatus === 'error' ? 'bg-red-300' : 'bg-amber-300'}`} />
+            <span className="text-[9px] font-black uppercase tracking-[0.1em] text-white/65">
+              {remoteRole === 'host' ? `HOST ID 1 · ${remoteCode}` : 'CONTROLLER ID 2'}
+              <span className="ml-1.5 text-white/35">{remoteStatus}</span>
+            </span>
+            <button type="button" onClick={disconnectRemote} className="ml-1 rounded px-1.5 py-1 text-[8px] font-bold uppercase tracking-wider text-white/40 hover:bg-white/10 hover:text-white" aria-label="Disconnect remote session">
+              Exit
+            </button>
+          </div>
           <div className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${micActive ? 'border-lime-300/50 bg-lime-300/10' : 'border-white/10 bg-white/[0.03]'}`}>
             <button
               type="button"

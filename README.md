@@ -11,6 +11,21 @@ npm run dev
 
 Start the local development server with `npm run dev`, then open the URL Vite prints in the terminal. Create a production build with `npm run build`.
 
+## Remote host controller
+
+Run the relay and web app in separate terminals:
+
+```sh
+npm run remote
+npm run dev
+```
+
+Choose **Host · ID 1** on the audio machine and share its session code. On the second device, open the same web app, choose **Host controller · ID 2**, and enter that code. The host loads local files; the controller can use playback, soundboard, volume, loop, seek, and microphone controls. The relay supports one host and one controller per session and keeps session state in memory.
+
+For another device, set `VITE_REMOTE_WS_URL` in `.env` to the relay's reachable address, such as `ws://192.168.1.20:8787` for a trusted local network. The Vite app and relay must both be reachable by the controller; configure the firewall for their ports. The default relay listens on port `8787` on all interfaces.
+
+IDs identify the interface role; they are not authentication. Session codes are temporary pairing codes, not a security boundary. The relay uses unencrypted WebSockets by default and has no user authentication, so use it only on a trusted network. A public deployment needs an authenticated `wss://` endpoint and server-side access controls.
+
 ## Environment settings
 
 The local `.env` file controls the Vite development and preview servers. Defaults are provided in `.env.example`:
@@ -20,16 +35,12 @@ APP_HOST=127.0.0.1
 APP_PORT=5173
 APP_PREVIEW_PORT=4173
 APP_STRICT_PORT=true
+VITE_REMOTE_WS_URL=ws://localhost:8787
 ```
 
-Restart Vite after editing `.env`. Use `APP_HOST=0.0.0.0` only when you need the development/preview server reachable from another device on your network; configure the machine's firewall appropriately. `.env` is ignored by Git; copy `.env.example` when setting up another environment. These are server settings and are not exposed as client-side environment variables.
+Restart Vite after editing `.env`. Use `APP_HOST=0.0.0.0` only when you need the development/preview server reachable from another device on your network; configure the machine's firewall appropriately. `.env` is ignored by Git; copy `.env.example` when setting up another environment. `APP_*` values are server settings; `VITE_REMOTE_WS_URL` is exposed to the browser and selects the WebSocket relay endpoint. The relay also accepts `REMOTE_HOST` and `REMOTE_PORT` environment variables; defaults are `0.0.0.0` and `8787`.
 
 ## Using the console
 
-- **Local audio:** Use **Load local audio** on either deck or **Load clip** on a pad to choose an MP3, WAV, OGG, or M4A file from your computer. Deck A switches cleanly between its local file and YouTube. If a file is missing or the browser cannot decode it, load a supported file or try playback again after dismissing the browser's audio block.
-- **YouTube:** Either deck can load its own YouTube watch, short, embed, or live URL (or an 11-character video ID). Deck A and Deck B have independent players and volume/loop controls. Playback depends on network access and the video's embed permissions. Unavailable, private, malformed, or non-embeddable videos are reported in the console.
-- **Mic ducking:** Toggle **MIC** to reduce active background decks and pads by the configured percentage. The default 60% reduction leaves audio at 40% of its set volume. Changing the amount while the mic is on applies the new level; newly loaded or started audio uses the current duck level too.
-- **Pad behavior:** The soundboard's master **Pads** volume slider changes all SFX levels, including clips already playing, without affecting background decks. Pad clicks restart that pad's clip from the beginning. Each pad also has a Pause/Resume control and a drag handle to rearrange pads; the order is saved with the pad settings. A pad configured for stop mode stops its currently playing clip instead. Pads without a loaded clip are unavailable until a file is selected.
-- **Keyboard:** `Space` pauses all audio; `M` (or `F1`) toggles mic ducking. The first five pads can be triggered with `1`–`5` or `Q`, `W`, `E`, `R`, `T`; the sixth pad uses `6`. Shortcuts are ignored while focus is in an input, textarea, select, or editable text area.
 
 Pad labels, hotkeys, playback mode, loop setting, soundboard master volume, duck reduction, and the last YouTube URLs for both decks are stored in browser local storage. Local audio files themselves are not copied into storage; select them again after reloading the page.

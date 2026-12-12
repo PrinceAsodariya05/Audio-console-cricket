@@ -12,6 +12,12 @@ export default function App() {
     <>
       <div className={remoteRole ? 'hidden' : ''} aria-hidden={Boolean(remoteRole)}>
         <RemoteAccess />
+        {error && (
+          <div role="alert" className="fixed bottom-4 left-4 right-4 z-50 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-lg border border-red-300/20 bg-[#241513] px-4 py-3 text-sm text-red-100 shadow-xl">
+            <span className="flex items-center gap-2"><AlertTriangle size={16} />{error}</span>
+            <button type="button" onClick={clearError} className="rounded px-2 py-1 text-xs font-bold uppercase tracking-wider text-red-100/70 hover:bg-white/10">Dismiss</button>
+          </div>
+        )}
       </div>
       <div className={remoteRole ? '' : 'hidden'}>
         <div className="min-h-screen bg-[#101411] text-white selection:bg-lime-300/30">

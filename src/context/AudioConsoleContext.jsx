@@ -203,6 +203,14 @@ export function AudioConsoleProvider({ children }) {
       return;
     }
 
+    const relayUrl = import.meta.env.VITE_REMOTE_WS_URL
+      || (import.meta.env.DEV ? 'ws://localhost:8787' : '');
+    if (!relayUrl) {
+      setRemoteStatus('error');
+      setError('Remote relay is not configured. Set VITE_REMOTE_WS_URL in Vercel to your Render wss:// URL, then redeploy.');
+      return;
+    }
+
     remoteSocketRef.current?.close();
     remoteRoleRef.current = role;
     setRemoteRole(role);
@@ -212,7 +220,7 @@ export function AudioConsoleProvider({ children }) {
 
     let socket;
     try {
-      socket = new WebSocket(import.meta.env.VITE_REMOTE_WS_URL || 'ws://localhost:8787');
+      socket = new WebSocket(relayUrl);
     } catch (connectionError) {
       setRemoteStatus('error');
       setError(`Could not connect to the remote relay: ${connectionError.message}`);

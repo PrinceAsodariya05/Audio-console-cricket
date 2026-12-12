@@ -26,6 +26,10 @@ For another device, set `VITE_REMOTE_WS_URL` in `.env` to the relay's reachable 
 
 IDs identify the interface role; they are not authentication. Session codes are temporary pairing codes, not a security boundary. The relay uses unencrypted WebSockets by default and has no user authentication, so use it only on a trusted network. A public deployment needs an authenticated `wss://` endpoint and server-side access controls.
 
+## Deploy frontend and relay separately
+
+For the Render web service, use `npm ci` as the build command and `npm start` as the start command. Render supplies `PORT`; the relay listens on it and responds with `ok` at `/health`. For the Vercel Vite project, use `npm run build` and `dist` as the output directory, and set `VITE_REMOTE_WS_URL` to `wss://<your-render-service>.onrender.com` for the relevant deployment environments. Redeploy after changing this build-time Vite variable.
+
 ## Environment settings
 
 The local `.env` file controls the Vite development and preview servers. Defaults are provided in `.env.example`:

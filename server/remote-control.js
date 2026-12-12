@@ -1,6 +1,7 @@
+import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 
-const port = Number(process.env.REMOTE_PORT || 8787);
+const port = Number(process.env.PORT || process.env.REMOTE_PORT || 8787);
 const host = process.env.REMOTE_HOST || '0.0.0.0';
 const sessions = new Map();
 const allowedActions = new Set([
@@ -22,7 +23,17 @@ const allowedActions = new Set([
   'movePad',
 ]);
 
-const server = new WebSocketServer({ host, port, maxPayload: 32 * 1024 });
+const httpServer = createServer((request, response) => {
+  if (request.method === 'GET' && request.url === '/health') {
+    response.writeHead(200, { 'content-type': 'text/plain' });
+    response.end('ok');
+    return;
+  }
+
+  response.writeHead(200, { 'content-type': 'text/plain' });
+  response.end('Cricket audio relay is running.');
+});
+const webSocketServer = new WebSocketServer({ server: httpServer, maxPayload: 32 * 1024 });
 
 function send(socket, message) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -33,7 +44,7 @@ function closeWithError(socket, message) {
   socket.close(1008, message);
 }
 
-server.on('connection', (socket) => {
+webSocketServer.on('connection', (socket) => {
   socket.sessionCode = '';
   socket.role = '';
 
@@ -121,11 +132,17 @@ server.on('connection', (socket) => {
   });
 });
 
-server.on('listening', () => {
+httpServer.on('listening', () => {
   console.log(`Remote control relay listening on ws://${host}:${port}`);
 });
 
-server.on('error', (error) => {
+httpServer.on('error', (error) => {
   console.error(`Remote control relay failed: ${error.message}`);
   process.exitCode = 1;
 });
+
+webSocketServer.on('error', (error) => {
+  console.error(`WebSocket relay failed: ${error.message}`);
+});
+
+httpServer.listen(port, host);

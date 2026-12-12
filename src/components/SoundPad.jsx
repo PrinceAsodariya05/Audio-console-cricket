@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, FileAudio2, Play, RotateCcw, Square, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, FileAudio2, GripVertical, Pause, Play, RotateCcw, Square, Upload } from 'lucide-react';
 import { useAudioConsole } from '../context/AudioConsoleContext.jsx';
 
 function formatTime(seconds) {
@@ -7,8 +7,8 @@ function formatTime(seconds) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
-export default function SoundPad({ pad, index }) {
-  const { padPlayback, triggerPad, loadPadFile, updatePad } = useAudioConsole();
+export default function SoundPad({ pad, index, padCount, onDragStart, onDragEnd, onDrop, isDragging, onMove }) {
+  const { padPlayback, triggerPad, loadPadFile, updatePad, setPadPaused } = useAudioConsole();
   const playback = padPlayback[pad.id] || {};
   const [fileError, setFileError] = useState('');
   const progress = playback.duration > 0 ? (playback.currentTime / playback.duration) * 100 : 0;
@@ -34,7 +34,11 @@ export default function SoundPad({ pad, index }) {
   };
 
   return (
-    <article className={`group relative rounded-2xl border bg-[#171c18] p-2 transition ${!playback.paused && playback.loaded ? 'border-lime-300/45 shadow-[0_0_25px_rgba(182,243,107,0.08)]' : 'border-white/10 hover:border-white/20'}`}>
+    <article
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => onDrop(event, pad.id)}
+      className={`group relative rounded-2xl border bg-[#171c18] p-2 transition ${isDragging ? 'scale-[0.98] opacity-45' : ''} ${!playback.paused && playback.loaded ? 'border-lime-300/45 shadow-[0_0_25px_rgba(182,243,107,0.08)]' : 'border-white/10 hover:border-white/20'}`}
+    >
       <button
         type="button"
         onClick={onTrigger}
@@ -56,6 +60,51 @@ export default function SoundPad({ pad, index }) {
           </span>
         )}
       </button>
+
+      <div className="mt-1 flex items-center gap-1">
+        <button
+          type="button"
+          disabled={!playback.loaded}
+          onClick={() => setPadPaused(pad.id, !playback.paused)}
+          aria-label={playback.paused ? `Resume ${pad.label}` : `Pause ${pad.label}`}
+          title={playback.paused ? 'Resume from paused position' : 'Pause this clip'}
+          className="flex h-6 flex-1 items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] text-[8px] font-bold uppercase tracking-wider text-white/55 transition hover:border-lime-300/25 hover:text-lime-200 disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          {playback.paused ? <Play size={10} fill="currentColor" /> : <Pause size={10} fill="currentColor" />}
+          {playback.paused ? 'Resume' : 'Pause'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onMove(pad.id, -1)}
+          disabled={index === 0}
+          aria-label={`Move ${pad.label} left`}
+          title="Move left"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-white/10 text-white/35 transition hover:border-lime-300/25 hover:text-lime-200 disabled:cursor-not-allowed disabled:opacity-20"
+        >
+          <ArrowLeft size={12} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onMove(pad.id, 1)}
+          disabled={index === padCount - 1}
+          aria-label={`Move ${pad.label} right`}
+          title="Move right"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-white/10 text-white/35 transition hover:border-lime-300/25 hover:text-lime-200 disabled:cursor-not-allowed disabled:opacity-20"
+        >
+          <ArrowRight size={12} />
+        </button>
+        <button
+          type="button"
+          draggable
+          onDragStart={(event) => onDragStart(event, pad.id)}
+          onDragEnd={onDragEnd}
+          aria-label={`Drag ${pad.label} to rearrange`}
+          title="Drag to rearrange"
+          className="grid h-6 w-6 shrink-0 cursor-grab place-items-center rounded-lg border border-white/10 text-white/35 transition hover:border-lime-300/25 hover:text-lime-200 active:cursor-grabbing"
+        >
+          <GripVertical size={13} />
+        </button>
+      </div>
 
       <div className="mt-1 h-0.5 overflow-hidden rounded-full bg-white/10">
         <div className="h-full rounded-full bg-lime-300 transition-[width] duration-100" style={{ width: `${Math.min(100, progress)}%` }} />

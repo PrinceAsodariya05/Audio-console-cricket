@@ -44,6 +44,7 @@ export default class AudioMixerEngine {
   constructor() {
     this.audioContext = null;
     this.duckFactor = 1;
+    this.padVolume = 100;
     this.decks = {
       deckA: createTrackState(),
       deckB: createTrackState(),
@@ -169,6 +170,11 @@ export default class AudioMixerEngine {
     for (const pad of this.pads.values()) this.applyPadGain(pad, rampSeconds);
   }
 
+  setPadVolume(volume, rampSeconds = 0.05) {
+    this.padVolume = Math.min(100, Math.max(0, Number(volume) || 0));
+    for (const pad of this.pads.values()) this.applyPadGain(pad, rampSeconds);
+  }
+
   applyTrackGain(track, rampSeconds = 0) {
     if (!track.gain || !this.audioContext) return;
     this.rampGain(track.gain, (track.volume / 100) * this.duckFactor, rampSeconds);
@@ -197,6 +203,7 @@ export default class AudioMixerEngine {
       source: null,
       objectUrl: audio.src,
       fileName: file.name,
+      started: false,
     };
     this.pads.set(padId, pad);
     return pad.fileName;
@@ -211,16 +218,21 @@ export default class AudioMixerEngine {
     }
 
     const audioContext = await this.ensureAudioContext();
+    this.connectPad(pad, audioContext);
+    pad.audio.loop = Boolean(loop);
+    this.applyPadGain(pad);
+    pad.audio.currentTime = 0;
+    await pad.audio.play();
+    pad.started = true;
+  }
+
+  connectPad(pad, audioContext) {
     if (!pad.gain) {
       pad.source = audioContext.createMediaElementSource(pad.audio);
       pad.gain = audioContext.createGain();
       pad.source.connect(pad.gain);
       pad.gain.connect(audioContext.destination);
     }
-    pad.audio.loop = Boolean(loop);
-    this.applyPadGain(pad);
-    pad.audio.currentTime = 0;
-    await pad.audio.play();
   }
 
   stopPad(padId) {
@@ -228,6 +240,22 @@ export default class AudioMixerEngine {
     if (!pad) return;
     pad.audio.pause();
     pad.audio.currentTime = 0;
+  }
+
+  pausePad(padId) {
+    const pad = this.pads.get(padId);
+    if (!pad) throw new Error(`No audio clip is loaded for ${padId}.`);
+    pad.audio.pause();
+  }
+
+  async resumePad(padId) {
+    const pad = this.pads.get(padId);
+    if (!pad) throw new Error(`No audio clip is loaded for ${padId}.`);
+    if (!pad.started) return this.triggerPad(padId, 'restart', pad.audio.loop);
+    const audioContext = await this.ensureAudioContext();
+    this.connectPad(pad, audioContext);
+    this.applyPadGain(pad);
+    await pad.audio.play();
   }
 
   setPadLoop(padId, loop) {
@@ -242,7 +270,7 @@ export default class AudioMixerEngine {
 
   applyPadGain(pad, rampSeconds = 0) {
     if (pad.gain && this.audioContext) {
-      this.rampGain(pad.gain, this.duckFactor, rampSeconds);
+      this.rampGain(pad.gain, (this.padVolume / 100) * this.duckFactor, rampSeconds);
     }
   }
 
@@ -280,6 +308,7 @@ export default class AudioMixerEngine {
       paused: pad?.audio.paused ?? true,
       currentTime: pad?.audio.currentTime ?? 0,
       duration: Number.isFinite(pad?.audio.duration) ? pad.audio.duration : 0,
+      started: pad?.started ?? false,
     };
   }
 

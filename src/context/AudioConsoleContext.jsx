@@ -35,6 +35,9 @@ function readSavedSettings() {
       duckReductionPercent: Number.isFinite(parsed.duckReductionPercent)
         ? Math.min(100, Math.max(0, parsed.duckReductionPercent))
         : 60,
+      padVolume: Number.isFinite(parsed.padVolume)
+        ? Math.min(100, Math.max(0, parsed.padVolume))
+        : 100,
       youtubeUrls: {
         deckA: parsed.youtubeUrls?.deckA || parsed.youtubeUrl || '',
         deckB: parsed.youtubeUrls?.deckB || '',
@@ -42,7 +45,12 @@ function readSavedSettings() {
     };
   } catch (error) {
     console.warn('Saved audio-console settings could not be read; using defaults.', error);
-    return { pads: DEFAULT_PADS, duckReductionPercent: 60, youtubeUrls: { deckA: '', deckB: '' } };
+    return {
+      pads: DEFAULT_PADS,
+      duckReductionPercent: 60,
+      padVolume: 100,
+      youtubeUrls: { deckA: '', deckB: '' },
+    };
   }
 }
 
@@ -136,6 +144,7 @@ export function AudioConsoleProvider({ children }) {
   const [padPlayback, setPadPlayback] = useState({});
   const [micActive, setMicActive] = useState(false);
   const [duckReductionPercent, setDuckReductionPercentState] = useState(saved.duckReductionPercent);
+  const [padVolume, setPadVolumeState] = useState(saved.padVolume);
   const [error, setError] = useState('');
   const youtubePlayersRef = useRef({ deckA: null, deckB: null });
   const youtubeReadyRefs = useRef({ deckA: null, deckB: null });
@@ -143,6 +152,10 @@ export function AudioConsoleProvider({ children }) {
   const duckFactorRef = useRef(1);
   const youtubeLoopRefs = useRef({ deckA: false, deckB: false });
   const requestedYoutubeIdsRef = useRef({ deckA: '', deckB: '' });
+
+  useEffect(() => {
+    engine.setPadVolume(saved.padVolume, 0);
+  }, [engine, saved.padVolume]);
 
   const persist = useCallback((updates) => {
     const current = readSavedSettings();
@@ -258,12 +271,13 @@ export function AudioConsoleProvider({ children }) {
     persist({
       pads,
       duckReductionPercent,
+      padVolume,
       youtubeUrls: {
         deckA: decks.deckA.youtubeUrl,
         deckB: decks.deckB.youtubeUrl,
       },
     });
-  }, [decks.deckA.youtubeUrl, decks.deckB.youtubeUrl, duckReductionPercent, pads, persist]);
+  }, [decks.deckA.youtubeUrl, decks.deckB.youtubeUrl, duckReductionPercent, padVolume, pads, persist]);
 
   const chooseLocalFile = useCallback(async (deckName, file) => {
     engine.validateFile(file);
@@ -390,6 +404,12 @@ export function AudioConsoleProvider({ children }) {
     }
   }, [engine, micActive]);
 
+  const setPadVolume = useCallback((value) => {
+    const normalized = Math.min(100, Math.max(0, Number(value) || 0));
+    setPadVolumeState(normalized);
+    engine.setPadVolume(normalized);
+  }, [engine]);
+
   const pauseAll = useCallback(() => {
     engine.pauseAll();
     for (const player of Object.values(youtubePlayersRef.current)) player?.pauseVideo();
@@ -441,6 +461,42 @@ export function AudioConsoleProvider({ children }) {
     }
   }, [engine, pads, refreshPlaybackState]);
 
+  const setPadPaused = useCallback(async (padId, paused) => {
+    const pad = pads.find((item) => item.id === padId);
+    if (!pad) return;
+    try {
+      if (paused) engine.pausePad(padId);
+      else await engine.resumePad(padId);
+      refreshPlaybackState();
+    } catch (playbackError) {
+      setError(getPlaybackError(playbackError, pad.label));
+    }
+  }, [engine, pads, refreshPlaybackState]);
+
+  const reorderPads = useCallback((sourceId, targetId) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    setPads((current) => {
+      const sourceIndex = current.findIndex((pad) => pad.id === sourceId);
+      const targetIndex = current.findIndex((pad) => pad.id === targetId);
+      if (sourceIndex < 0 || targetIndex < 0) return current;
+      const reordered = [...current];
+      const [movedPad] = reordered.splice(sourceIndex, 1);
+      reordered.splice(targetIndex, 0, movedPad);
+      return reordered;
+    });
+  }, []);
+
+  const movePad = useCallback((padId, offset) => {
+    setPads((current) => {
+      const sourceIndex = current.findIndex((pad) => pad.id === padId);
+      const targetIndex = sourceIndex + offset;
+      if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= current.length) return current;
+      const reordered = [...current];
+      [reordered[sourceIndex], reordered[targetIndex]] = [reordered[targetIndex], reordered[sourceIndex]];
+      return reordered;
+    });
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event) => {
       if (
@@ -455,9 +511,8 @@ export function AudioConsoleProvider({ children }) {
       const padIndex = pads.findIndex((pad, index) => {
         const numericShortcut = index < 6 ? String(index + 1) : '';
         const letterShortcut = ['q', 'w', 'e', 'r', 't'][index] || '';
-        return pad.hotkey?.toLowerCase() === key
-          || numericShortcut === key
-          || letterShortcut === key;
+        if (index < 6) return numericShortcut === key || letterShortcut === key;
+        return pad.hotkey?.toLowerCase() === key;
       });
       const pad = pads[padIndex];
       if (pad) triggerPad(pad.id);
@@ -472,6 +527,7 @@ export function AudioConsoleProvider({ children }) {
     padPlayback,
     micActive,
     duckReductionPercent,
+    padVolume,
     error,
     chooseLocalFile,
     playDeck,
@@ -484,16 +540,20 @@ export function AudioConsoleProvider({ children }) {
     pauseAll,
     setMicActive: setMicActiveState,
     setDuckReductionPercent,
+    setPadVolume,
     updatePad,
     addCustomPad,
     loadPadFile,
     triggerPad,
+    setPadPaused,
+    reorderPads,
+    movePad,
     clearError: () => setError(''),
   }), [
-    decks, pads, padPlayback, micActive, duckReductionPercent, error, chooseLocalFile,
+    decks, pads, padPlayback, micActive, duckReductionPercent, padVolume, error, chooseLocalFile,
     playDeck, pauseDeck, stopDeck, setDeckVolume, setDeckLoop, seekDeck, loadYoutube,
-    pauseAll, setMicActiveState, setDuckReductionPercent, updatePad, addCustomPad,
-    loadPadFile, triggerPad,
+    pauseAll, setMicActiveState, setDuckReductionPercent, setPadVolume, updatePad, addCustomPad,
+    loadPadFile, triggerPad, setPadPaused, reorderPads, movePad,
   ]);
 
   return (

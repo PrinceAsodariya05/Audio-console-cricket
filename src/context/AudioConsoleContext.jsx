@@ -11,6 +11,7 @@ import AudioMixerEngine from '../audio/AudioMixerEngine.js';
 
 const AudioConsoleContext = createContext(null);
 const STORAGE_KEY = 'cricket-audio-console';
+const PRODUCTION_REMOTE_URL = 'wss://audio-console-cricket.onrender.com';
 const REMOTE_ACTIONS = new Set([
   'playDeck', 'pauseDeck', 'stopDeck', 'setDeckVolume', 'setDeckLoop', 'seekDeck',
   'pauseAll', 'setMicActive', 'setDuckReductionPercent', 'setPadVolume', 'updatePad',
@@ -204,12 +205,13 @@ export function AudioConsoleProvider({ children }) {
     }
 
     const relayUrl = import.meta.env.VITE_REMOTE_WS_URL
-      || (import.meta.env.DEV ? 'ws://localhost:8787' : '');
-    if (!relayUrl) {
+      || (import.meta.env.DEV ? 'ws://localhost:8787' : PRODUCTION_REMOTE_URL);
+    if (import.meta.env.PROD && !relayUrl.startsWith('wss://')) {
       setRemoteStatus('error');
-      setError('Remote relay is not configured. Set VITE_REMOTE_WS_URL in Vercel to your Render wss:// URL, then redeploy.');
+      setError('Production remote relay URL must use wss://; update VITE_REMOTE_WS_URL in Vercel and redeploy.');
       return;
     }
+    const relayHost = new URL(relayUrl).host;
 
     remoteSocketRef.current?.close();
     remoteRoleRef.current = role;
@@ -223,7 +225,7 @@ export function AudioConsoleProvider({ children }) {
       socket = new WebSocket(relayUrl);
     } catch (connectionError) {
       setRemoteStatus('error');
-      setError(`Could not connect to the remote relay: ${connectionError.message}`);
+      setError(`Could not connect to ${relayHost}: ${connectionError.message}`);
       return;
     }
     remoteSocketRef.current = socket;
@@ -270,7 +272,7 @@ export function AudioConsoleProvider({ children }) {
     });
     socket.addEventListener('error', () => {
       setRemoteStatus('error');
-      setError('Remote relay connection failed. Check the relay URL and that its server is running.');
+      setError(`Remote relay connection to ${relayHost} failed. Check that the Render service is running.`);
     });
     socket.addEventListener('close', () => {
       if (remoteSocketRef.current !== socket) return;

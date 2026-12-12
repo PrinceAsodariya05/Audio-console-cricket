@@ -28,7 +28,7 @@ IDs identify the interface role; they are not authentication. Session codes are 
 
 ## Deploy frontend and relay separately
 
-For the Render web service, use `npm ci` as the build command and `npm start` as the start command. Render supplies `PORT`; the relay listens on it and responds with `ok` at `/health`. For the Vercel Vite project, use `npm run build` and `dist` as the output directory, and set `VITE_REMOTE_WS_URL` to `wss://<your-render-service>.onrender.com` for the relevant deployment environments. Redeploy after changing this build-time Vite variable.
+For the Render web service, use `npm ci` as the build command and `npm start` as the start command. Render supplies `PORT`; the relay listens on it and responds with `ok` at `/health`. For the Vercel Vite project, use `npm run build` and `dist` as the output directory. Production defaults to `wss://audio-console-cricket.onrender.com`; set `VITE_REMOTE_WS_URL` in Vercel only when overriding that relay, then redeploy because Vite embeds this value at build time.
 
 ## Environment settings
 
